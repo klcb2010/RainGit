@@ -274,8 +274,11 @@ class LocalGit(private val token: () -> String?) {
                 ?: throw IOException("当前分支未配置有效的上游分支，请先设置上游分支")
 
             excludeDist(dir)
+            // 兼容此前版本遗留的 Stash 未跟踪文件路径冲突：
+            // 从 RainGit 自动备份 Stash 恢复本地文件，并 stage 清除索引中的未合并状态。
+            recoverLocalPreferredConflicts(dir, git)
             val before = git.status().call()
-            require(before.conflicting.isEmpty()) { "工作区已有冲突，请先解决冲突" }
+            require(before.conflicting.isEmpty()) { "工作区仍有无法自动恢复的冲突：${before.conflicting.sorted().joinToString("、")}" }
             val changedBefore = (before.added + before.changed + before.removed +
                 before.modified + before.untracked + before.missing)
                 .filterNot { it == "dist" || it.startsWith("dist/") }.distinct()
@@ -316,6 +319,9 @@ class LocalGit(private val token: () -> String?) {
                     // 远端其他文件和更新保持不变。
                     val restoredPaths = restoreUntrackedStashCollisions(dir, repository, stashId)
                     if (restoredPaths.isEmpty()) throw applyError
+                    val resolve = git.add()
+                    restoredPaths.forEach { resolve.addFilepattern(it) }
+                    resolve.call()
                 }
                 val afterApply = git.status().call()
                 if (afterApply.conflicting.isNotEmpty()) {
@@ -362,10 +368,31 @@ class LocalGit(private val token: () -> String?) {
         }
     }
 
+    private fun recoverLocalPreferredConflicts(dir: File, git: Git) {
+        val repository = git.repository
+        val conflicts = git.status().call().conflicting
+        if (conflicts.isEmpty()) return
+
+        val stashes = git.stashList().call()
+        for (stash in stashes) {
+            if (conflicts.isEmpty()) break
+            val restored = restoreUntrackedStashCollisions(
+                dir, repository, stash.name, conflicts
+            )
+            if (restored.isNotEmpty()) {
+                val add = git.add()
+                restored.forEach { add.addFilepattern(it) }
+                add.call()
+                conflicts.removeAll(restored.toSet())
+            }
+        }
+    }
+
     private fun restoreUntrackedStashCollisions(
         dir: File,
         repository: org.eclipse.jgit.lib.Repository,
-        stashId: String
+        stashId: String,
+        onlyPaths: Set<String>? = null
     ): List<String> {
         val restored = mutableListOf<String>()
         org.eclipse.jgit.revwalk.RevWalk(repository).use { walk ->
@@ -381,6 +408,7 @@ class LocalGit(private val token: () -> String?) {
                 while (tree.next()) {
                     val path = tree.pathString
                     if (path == "dist" || path.startsWith("dist/")) continue
+                    if (onlyPaths != null && path !in onlyPaths) continue
                     // 只处理远端已跟踪、且当前路径存在的同名冲突。
                     val current = File(dir, path)
                     if (!current.isFile || index.getEntry(path) == null) continue

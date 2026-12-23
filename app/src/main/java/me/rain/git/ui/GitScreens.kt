@@ -74,7 +74,7 @@ internal fun ChangesScreen(vm: RainViewModel) {
                     }, enabled = writable)
                     DropdownMenuItem(text = { Text("拉取再提交") }, onClick = {
                         menu = false; keyboard?.hide(); vm.gitOperation("pull-commit", commitText)
-                    }, enabled = writable && hasChanges && commitText.isNotBlank() && conflicts.isEmpty())
+                    }, enabled = writable && hasChanges && commitText.isNotBlank())
                 }
             }
         }
