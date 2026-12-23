@@ -6,8 +6,8 @@ plugins {
 
 // JGit owns and caches the Inflater used by WindowCursor. Android's
 // InflaterInputStream.close() ends externally supplied inflaters, unlike the
-// JDK behavior JGit expects. Replace only UnpackedObject with the patched
-// source while retaining JGit's normal transitive dependency graph.
+// JDK behavior JGit expects. Replace the affected JGit stream factories while
+// retaining JGit's normal transitive dependency graph.
 val jgitRuntimeClasspath by configurations.creating {
     isCanBeConsumed = false
     isCanBeResolved = true
@@ -25,7 +25,8 @@ val androidCompatibleJgitJar by tasks.registering(Jar::class) {
     }) {
         exclude(
             "org/eclipse/jgit/internal/storage/file/UnpackedObject.class",
-            "org/eclipse/jgit/internal/storage/file/UnpackedObject$*.class"
+            "org/eclipse/jgit/internal/storage/file/UnpackedObject$*.class",
+            "org/eclipse/jgit/internal/storage/file/LargePackedWholeObject.class"
         )
     }
 }
