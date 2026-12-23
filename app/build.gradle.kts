@@ -23,7 +23,10 @@ val androidCompatibleJgitJar by tasks.registering(Jar::class) {
             it.name == "org.eclipse.jgit-6.10.1.202505221210-r.jar"
         })
     }) {
-        exclude("org/eclipse/jgit/internal/storage/file/UnpackedObject*.class")
+        exclude(
+            "org/eclipse/jgit/internal/storage/file/UnpackedObject.class",
+            "org/eclipse/jgit/internal/storage/file/UnpackedObject$*.class"
+        )
     }
 }
 
