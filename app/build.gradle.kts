@@ -11,6 +11,8 @@ plugins {
 val jgitRuntimeClasspath by configurations.creating {
     isCanBeConsumed = false
     isCanBeResolved = true
+    // Keep JGit's SLF4J API aligned with the 2.x API already used by slf4j-nop.
+    resolutionStrategy.force("org.slf4j:slf4j-api:2.0.16")
 }
 
 val androidCompatibleJgitJar by tasks.registering(Jar::class) {
@@ -33,8 +35,8 @@ android {
         applicationId = "me.rain.git"
         minSdk = 30
         targetSdk = 35
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 38
-        versionName = "1.3.2"
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 39
+        versionName = "1.3.3"
     }
 
     signingConfigs {
