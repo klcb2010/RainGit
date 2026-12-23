@@ -39,8 +39,8 @@ android {
         applicationId = "me.rain.git"
         minSdk = 30
         targetSdk = 35
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 41
-        versionName = "1.3.5"
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 42
+        versionName = "1.3.6"
     }
 
     signingConfigs {

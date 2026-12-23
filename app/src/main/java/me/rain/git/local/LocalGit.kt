@@ -373,19 +373,56 @@ class LocalGit(private val token: () -> String?) {
         val conflicts = git.status().call().conflicting.toMutableSet()
         if (conflicts.isEmpty()) return
 
-        // 只从本功能创建的自动备份中恢复，避免误用用户手动 Stash。
+        // 只读取本功能创建的自动备份；fullMessage 比 shortMessage 更可靠。
         val stashes = git.stashList().call()
-            .filter { it.shortMessage.contains("RainGit pull-before-commit") }
+            .filter { it.fullMessage.contains("RainGit pull-before-commit") }
+        val restored = mutableSetOf<String>()
+
         for (stash in stashes) {
-            if (conflicts.isEmpty()) break
-            val restored = restoreUntrackedStashCollisions(
-                dir, repository, stash.name, conflicts
-            )
+            if (conflicts.all { it in restored }) break
+            val stashObject = repository.resolve(stash.name) ?: continue
+            org.eclipse.jgit.revwalk.RevWalk(repository).use { walk ->
+                val stashCommit = walk.parseCommit(stashObject)
+                // stash tree 保存已跟踪文件的工作区版本；第三父提交保存未跟踪文件。
+                // 先检查第三父提交，再检查 stash tree，均以本地备份覆盖冲突路径。
+                val trees = buildList {
+                    if (stashCommit.parentCount >= 3) add(walk.parseCommit(stashCommit.getParent(2)).tree)
+                    add(stashCommit.tree)
+                }
+                for (treeId in trees) {
+                    if (conflicts.all { it in restored }) break
+                    org.eclipse.jgit.treewalk.TreeWalk(repository).use { tree ->
+                        tree.addTree(treeId)
+                        tree.isRecursive = true
+                        while (tree.next()) {
+                            val path = tree.pathString
+                            if (path !in conflicts || path in restored) continue
+                            if (path == "dist" || path.startsWith("dist/")) continue
+
+                            val base = dir.canonicalFile
+                            val target = File(base, path).canonicalFile
+                            require(target.path.startsWith(base.path + File.separator)) {
+                                "Stash 路径越界：$path"
+                            }
+                            require(!java.nio.file.Files.isSymbolicLink(target.toPath())) {
+                                "不能覆盖符号链接：$path"
+                            }
+                            val parent = requireNotNull(target.parentFile)
+                            require(parent.isDirectory || parent.mkdirs()) {
+                                "无法创建本地文件目录：$path"
+                            }
+                            repository.open(tree.getObjectId(0)).openStream().use { input ->
+                                java.io.FileOutputStream(target, false).use { output -> input.copyTo(output) }
+                            }
+                            restored += path
+                        }
+                    }
+                }
+            }
             if (restored.isNotEmpty()) {
                 val add = git.add()
                 restored.forEach { add.addFilepattern(it) }
                 add.call()
-                conflicts.removeAll(restored.toSet())
             }
         }
     }
