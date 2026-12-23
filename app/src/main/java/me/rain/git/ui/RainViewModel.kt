@@ -2,7 +2,6 @@ package me.rain.git.ui
 
 import android.app.Application
 import android.net.Uri
-import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -346,12 +345,6 @@ class RainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(
-                "RainGit-Clone",
-                "克隆失败：${repo.fullName}，branch=$branch，allBranches=$allBranches，stage=$cloneProgressLabel\n${Log.getStackTraceString(e)}"
-            )
             throw e
         } finally {
             cloneInProgress = false
