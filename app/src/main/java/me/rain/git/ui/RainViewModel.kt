@@ -2,6 +2,7 @@ package me.rain.git.ui
 
 import android.app.Application
 import android.net.Uri
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -328,7 +329,14 @@ class RainViewModel(application: Application) : AndroidViewModel(application) {
         val repo = selectedRepo ?: throw IOException("请先选择远程仓库")
         require(branch in cloneBranches) { "所选分支已不在远端列表中，请重新获取" }
         showCloneDialog = false
-        val dir = local { git.clone(repo, store.root(), branch, allBranches = allBranches) }
+        val dir = try {
+            local { git.clone(repo, store.root(), branch, allBranches = allBranches) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("RainGit-Clone", "克隆失败：${repo.fullName}，branch=$branch，allBranches=$allBranches", e)
+            throw e
+        }
         selectedDir = dir
         refreshLocalInner(dir)
         reloadLocal()
