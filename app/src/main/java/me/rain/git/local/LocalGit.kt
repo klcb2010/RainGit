@@ -370,10 +370,12 @@ class LocalGit(private val token: () -> String?) {
 
     private fun recoverLocalPreferredConflicts(dir: File, git: Git) {
         val repository = git.repository
-        val conflicts = git.status().call().conflicting
+        val conflicts = git.status().call().conflicting.toMutableSet()
         if (conflicts.isEmpty()) return
 
+        // 只从本功能创建的自动备份中恢复，避免误用用户手动 Stash。
         val stashes = git.stashList().call()
+            .filter { it.shortMessage.contains("RainGit pull-before-commit") }
         for (stash in stashes) {
             if (conflicts.isEmpty()) break
             val restored = restoreUntrackedStashCollisions(
