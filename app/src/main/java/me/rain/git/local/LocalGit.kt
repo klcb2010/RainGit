@@ -311,19 +311,11 @@ class LocalGit(private val token: () -> String?) {
                 try {
                     git.stashApply().setStashRef(stashId).call()
                 } catch (applyError: Exception) {
-                    // Stash 的未跟踪文件与远端刚新增的同名文件无法由 JGit 自动检出。
-                    // 将 Stash 中的本地版本另存为 *.local-conflict，原路径保留远端版本，
-                    // 两份内容都保留，避免 Checkout conflict 导致用户无法取回本地文件。
-                    val savedCopies = preserveUntrackedStashCollisions(dir, repository, stashId)
-                    if (savedCopies.isNotEmpty()) {
-                        throw IOException(
-                            "检测到本地未跟踪文件与远端新增文件同名：${savedCopies.joinToString("、")}。" +
-                                "远端版本保留在原路径，本地版本已另存为对应的 .local-conflict 文件；" +
-                                "请合并内容并删除冲突副本后，再执行拉取再提交。",
-                            applyError
-                        )
-                    }
-                    throw applyError
+                    // JGit 无法把 Stash 中的未跟踪文件检出到远端刚新增的同名路径。
+                    // 按本地优先处理：恢复 Stash 中的本地文件并覆盖远端同路径文件；
+                    // 远端其他文件和更新保持不变。
+                    val restoredPaths = restoreUntrackedStashCollisions(dir, repository, stashId)
+                    if (restoredPaths.isEmpty()) throw applyError
                 }
                 val afterApply = git.status().call()
                 if (afterApply.conflicting.isNotEmpty()) {
@@ -370,44 +362,48 @@ class LocalGit(private val token: () -> String?) {
         }
     }
 
-    private fun preserveUntrackedStashCollisions(
+    private fun restoreUntrackedStashCollisions(
         dir: File,
         repository: org.eclipse.jgit.lib.Repository,
         stashId: String
     ): List<String> {
-        val saved = mutableListOf<String>()
+        val restored = mutableListOf<String>()
         org.eclipse.jgit.revwalk.RevWalk(repository).use { walk ->
             val stashObject = repository.resolve(stashId) ?: return emptyList()
             val stashCommit = walk.parseCommit(stashObject)
             if (stashCommit.parentCount < 3) return emptyList()
             val untrackedCommit = walk.parseCommit(stashCommit.getParent(2))
+            val index = repository.readDirCache()
+            val base = dir.canonicalFile
             org.eclipse.jgit.treewalk.TreeWalk(repository).use { tree ->
                 tree.addTree(untrackedCommit.tree)
                 tree.isRecursive = true
                 while (tree.next()) {
                     val path = tree.pathString
                     if (path == "dist" || path.startsWith("dist/")) continue
-                    val remoteFile = File(dir, path)
-                    if (!remoteFile.isFile || !remoteFile.exists()) continue
-                    if (repository.readDirCache().getEntry(path) == null) continue
+                    // 只处理远端已跟踪、且当前路径存在的同名冲突。
+                    val current = File(dir, path)
+                    if (!current.isFile || index.getEntry(path) == null) continue
 
-                    val base = File(dir, "$path.local-conflict")
-                    var backup = base
-                    var suffix = 2
-                    while (backup.exists()) {
-                        backup = File(dir, "$path.local-conflict.$suffix")
-                        suffix++
+                    val target = File(base, path).canonicalFile
+                    require(target.path.startsWith(base.path + File.separator)) {
+                        "Stash 路径越界：$path"
                     }
-                    val parent = requireNotNull(backup.parentFile)
-                    require(parent.isDirectory || parent.mkdirs()) { "无法创建冲突备份目录：$path" }
+                    require(!java.nio.file.Files.isSymbolicLink(target.toPath())) {
+                        "不能覆盖符号链接：$path"
+                    }
+                    val parent = requireNotNull(target.parentFile)
+                    require(parent.isDirectory || parent.mkdirs()) {
+                        "无法创建本地文件目录：$path"
+                    }
                     repository.open(tree.getObjectId(0)).openStream().use { input ->
-                        java.io.FileOutputStream(backup).use { output -> input.copyTo(output) }
+                        java.io.FileOutputStream(target, false).use { output -> input.copyTo(output) }
                     }
-                    saved += backup.relativeTo(dir).invariantSeparatorsPath
+                    restored += path
                 }
             }
         }
-        return saved
+        return restored
     }
 
     fun push(dir: File): String = openGit(dir).use { git ->
