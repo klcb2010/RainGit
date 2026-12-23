@@ -72,9 +72,11 @@ internal fun ChangesScreen(vm: RainViewModel) {
                     DropdownMenuItem(text = { Text("强制拉取远端（覆盖本地）") }, onClick = {
                         menu = false; confirmForcePull = true
                     }, enabled = writable)
-                    DropdownMenuItem(text = { Text("拉取再提交") }, onClick = {
-                        menu = false; keyboard?.hide(); vm.gitOperation("pull-commit", commitText)
-                    }, enabled = writable && hasChanges && commitText.isNotBlank())
+                    DropdownMenuItem(text = { Text("拉取再提交（本地优先）") }, onClick = {
+                        menu = false
+                        keyboard?.hide()
+                        vm.gitOperation("pull-commit", commitText.ifBlank { "拉取远端并保留本地修改" })
+                    }, enabled = writable && hasChanges && (commitText.isNotBlank() || conflicts.isNotEmpty()))
                 }
             }
         }
@@ -147,12 +149,12 @@ internal fun ChangesScreen(vm: RainViewModel) {
                     Button(onClick = {
                         keyboard?.hide()
                         if (conflicts.isNotEmpty()) {
-                            vm.gitOperation("pull-commit", commitText)
+                            vm.gitOperation("pull-commit", commitText.ifBlank { "拉取远端并保留本地修改" })
                         } else if (hasChanges) {
                             val submitted = commitText
                             vm.publishChanges(submitted) { if (commitText == submitted) commitText = "" }
                         } else vm.pushExisting()
-                    }, enabled = writable && (!hasChanges || commitText.isNotBlank()),
+                    }, enabled = writable && (!hasChanges || commitText.isNotBlank() || conflicts.isNotEmpty()),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) {
                         Text(when {
                             vm.busy -> "处理中…"
