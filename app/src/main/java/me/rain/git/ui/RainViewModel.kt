@@ -76,6 +76,12 @@ class RainViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var showCloneDialog by androidx.compose.runtime.mutableStateOf(false)
         private set
+    var cloneInProgress by androidx.compose.runtime.mutableStateOf(false)
+        private set
+    var cloneProgressLabel by androidx.compose.runtime.mutableStateOf("准备克隆")
+        private set
+    var cloneProgressValue by androidx.compose.runtime.mutableStateOf<Float?>(null)
+        private set
     var selectedDir by androidx.compose.runtime.mutableStateOf<File?>(null)
         private set
     var snapshot by androidx.compose.runtime.mutableStateOf<LocalGit.Snapshot?>(null)
@@ -329,13 +335,24 @@ class RainViewModel(application: Application) : AndroidViewModel(application) {
         val repo = selectedRepo ?: throw IOException("请先选择远程仓库")
         require(branch in cloneBranches) { "所选分支已不在远端列表中，请重新获取" }
         showCloneDialog = false
+        cloneInProgress = true
+        cloneProgressLabel = "正在连接远端"
+        cloneProgressValue = null
         val dir = try {
-            local { git.clone(repo, store.root(), branch, allBranches = allBranches) }
+            local {
+                git.clone(repo, store.root(), branch, allBranches = allBranches) { task, progress ->
+                    cloneProgressLabel = task
+                    cloneProgressValue = progress
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e("RainGit-Clone", "克隆失败：${repo.fullName}，branch=$branch，allBranches=$allBranches", e)
+            Log.e("RainGit-Clone", "克隆失败：${repo.fullName}，branch=$branch，allBranches=$allBranches，stage=$cloneProgressLabel", e)
             throw e
+        } finally {
+            cloneInProgress = false
+            cloneProgressValue = null
         }
         selectedDir = dir
         refreshLocalInner(dir)
