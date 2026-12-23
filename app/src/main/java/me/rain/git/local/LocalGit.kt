@@ -5,6 +5,7 @@ import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.ListBranchCommand
 import org.eclipse.jgit.diff.DiffFormatter
 import org.eclipse.jgit.lib.Constants
+import org.eclipse.jgit.lib.ProgressMonitor
 import org.eclipse.jgit.lib.BranchTrackingStatus
 import org.eclipse.jgit.transport.CredentialsProvider
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider
@@ -13,6 +14,51 @@ import java.io.File
 import java.io.IOException
 
 class LocalGit(private val token: () -> String?) {
+
+    private class CloneProgressMonitor(
+        private val onProgress: (String, Float?) -> Unit
+    ) : ProgressMonitor {
+        private var totalTasks = 0
+        private var completedTasks = 0
+        private var currentTask = "准备克隆"
+        private var totalWork = ProgressMonitor.UNKNOWN
+        private var completedWork = 0
+
+        override fun start(totalTasks: Int) {
+            this.totalTasks = totalTasks.coerceAtLeast(1)
+            completedTasks = 0
+            onProgress(currentTask, 0f)
+        }
+
+        override fun beginTask(title: String, totalWork: Int) {
+            currentTask = title.ifBlank { "正在克隆" }
+            this.totalWork = totalWork
+            completedWork = 0
+            publish()
+        }
+
+        override fun update(completed: Int) {
+            completedWork = (completedWork + completed).coerceAtLeast(0)
+            publish()
+        }
+
+        override fun endTask() {
+            completedTasks = (completedTasks + 1).coerceAtMost(totalTasks)
+            publish()
+        }
+
+        override fun isCancelled(): Boolean = false
+        override fun showDuration(enabled: Boolean) = Unit
+
+        private fun publish() {
+            val fraction = if (totalWork > 0) {
+                (completedWork.toFloat() / totalWork).coerceIn(0f, 1f)
+            } else 0f
+            val overall = ((completedTasks + fraction) / totalTasks.coerceAtLeast(1))
+                .coerceIn(0f, 1f)
+            onProgress(currentTask, overall)
+        }
+    }
     private fun auth(): CredentialsProvider = UsernamePasswordCredentialsProvider(
         "x-access-token", token() ?: throw IOException("GitHub 登录已失效")
     )
@@ -68,7 +114,8 @@ class LocalGit(private val token: () -> String?) {
         root: File,
         branch: String = repo.defaultBranch,
         targetDir: File = directory(root, repo),
-        allBranches: Boolean = true
+        allBranches: Boolean = true,
+        onProgress: (String, Float?) -> Unit = { _, _ -> }
     ): File {
         val dir = targetDir
         require(!isRepo(dir)) { "仓库已存在，请直接打开" }
@@ -79,6 +126,7 @@ class LocalGit(private val token: () -> String?) {
                 .setCredentialsProvider(auth())
                 .setCloneAllBranches(allBranches)
                 .setBranch(branch)
+                .setProgressMonitor(CloneProgressMonitor(onProgress))
                 // Clone initializes .git/config before invoking this callback.
                 // Update the file directly: opening and closing a second JGit Repository
                 // here can invalidate pack readers used by the active clone operation
@@ -91,25 +139,24 @@ class LocalGit(private val token: () -> String?) {
                 }
                 .call().use { }
 
-            // Do not rely on CloneCommand's implicit refspec: some clone paths leave
-            // only the selected branch in remote.origin.fetch. Persist the intended
-            // mapping and fetch explicitly so "all branches" really means all heads.
+            // CloneCommand has already fetched the requested refs. Persist the
+            // expected mapping without fetching the same pack a second time.
+            // The redundant second fetch re-parses the pack immediately after clone
+            // and can expose closed-Inflater reuse problems on Android/JGit.
             val fetchSpec = if (allBranches) {
                 "+refs/heads/*:refs/remotes/origin/*"
             } else {
                 "+refs/heads/$branch:refs/remotes/origin/$branch"
             }
+            onProgress("正在校验克隆结果", 0.96f)
             openGit(temporary).use { git ->
                 git.repository.config.setString("remote", "origin", "fetch", fetchSpec)
                 git.repository.config.save()
-                git.fetch().setRemote("origin")
-                    .setRefSpecs(org.eclipse.jgit.transport.RefSpec(fetchSpec))
-                    .setCredentialsProvider(auth())
-                    .call()
                 require(git.repository.resolve("refs/remotes/origin/$branch") != null) {
                     "克隆后未找到 origin/$branch，请检查远端分支和网络"
                 }
             }
+            onProgress("克隆完成，正在整理文件", 0.99f)
             val oldDist = File(dir, "dist")
             require(!oldDist.exists() || !File(temporary, "dist").exists()) {
                 "远端仓库包含 dist，请先移动本地下载目录后重试"
