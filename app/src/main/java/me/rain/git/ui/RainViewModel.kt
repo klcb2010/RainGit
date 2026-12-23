@@ -348,7 +348,10 @@ class RainViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e("RainGit-Clone", "克隆失败：${repo.fullName}，branch=$branch，allBranches=$allBranches，stage=$cloneProgressLabel", e)
+            Log.e(
+                "RainGit-Clone",
+                "克隆失败：${repo.fullName}，branch=$branch，allBranches=$allBranches，stage=$cloneProgressLabel\n${Log.getStackTraceString(e)}"
+            )
             throw e
         } finally {
             cloneInProgress = false
