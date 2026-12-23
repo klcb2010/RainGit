@@ -259,7 +259,7 @@ class LocalGit(private val token: () -> String?) {
     fun pullThenCommit(dir: File, message: String, name: String, email: String): String {
         require(message.isNotBlank()) { "提交说明不能为空" }
         require(name.isNotBlank() && email.contains('@')) { "请在设置中填写 Git 作者和邮箱" }
-        val commitSha = openGit(dir).use { git ->
+        return openGit(dir).use { git ->
             val repository = git.repository
             val fullBranch = repository.fullBranch
             require(fullBranch != null && fullBranch.startsWith(Constants.R_HEADS)) {
@@ -272,53 +272,86 @@ class LocalGit(private val token: () -> String?) {
             val mergeBranch = repository.config.getString("branch", branch, "merge")
                 ?.takeIf { it.startsWith(Constants.R_HEADS) }
                 ?: throw IOException("当前分支未配置有效的上游分支，请先设置上游分支")
+
             excludeDist(dir)
-            val statusBefore = git.status().call()
-            require(statusBefore.conflicting.isEmpty()) { "工作区已有冲突，请先解决冲突" }
-            val changedPaths = (statusBefore.added + statusBefore.changed + statusBefore.removed +
-                statusBefore.modified + statusBefore.untracked + statusBefore.missing)
+            val before = git.status().call()
+            require(before.conflicting.isEmpty()) { "工作区已有冲突，请先解决冲突" }
+            val changedBefore = (before.added + before.changed + before.removed +
+                before.modified + before.untracked + before.missing)
                 .filterNot { it == "dist" || it.startsWith("dist/") }.distinct()
-            require(changedPaths.isNotEmpty()) { "当前没有本地修改可提交" }
+            require(changedBefore.isNotEmpty()) { "当前没有本地修改可提交" }
 
-            // 拉取前先把所有本地变更（包括新增、修改和删除）放入暂存区，
-            // 避免远端合并覆盖工作区内容；dist 下载目录始终排除。
-            val existingPaths = changedPaths.filter { File(dir, it).exists() }
-            val deletedPaths = changedPaths.filterNot { File(dir, it).exists() }
-            if (existingPaths.isNotEmpty()) {
-                val add = git.add()
-                existingPaths.forEach { add.addFilepattern(it) }
-                add.call()
-            }
-            if (deletedPaths.isNotEmpty()) {
-                val update = git.add().setUpdate(true)
-                deletedPaths.forEach { update.addFilepattern(it) }
-                update.call()
-            }
+            // 先将本地变更完整保存到 Stash，再更新上游。
+            // 直接带着已暂存文件执行 merge 会触发 JGit 的
+            // Checkout conflict with files，无法进入正常的三方合并。
+            val saved = git.stashCreate()
+                .setIncludeUntracked(true)
+                .setWorkingDirectoryMessage("RainGit pull-before-commit")
+                .call() ?: throw IOException("无法暂存本地修改，已停止拉取")
+            val stashId = saved.name
 
-            git.fetch().setRemote(remote).setCredentialsProvider(auth()).call()
-            val remoteBranch = mergeBranch.removePrefix(Constants.R_HEADS)
-            val trackingRefName = "refs/remotes/$remote/$remoteBranch"
-            val trackingRef = repository.findRef(trackingRefName)
-                ?: throw IOException("获取完成，但未找到上游分支 $remote/$remoteBranch")
-            val mergeResult = git.merge().include(trackingRef).call()
-            when (mergeResult.mergeStatus) {
-                org.eclipse.jgit.api.MergeResult.MergeStatus.ALREADY_UP_TO_DATE,
-                org.eclipse.jgit.api.MergeResult.MergeStatus.FAST_FORWARD,
-                org.eclipse.jgit.api.MergeResult.MergeStatus.MERGED,
-                org.eclipse.jgit.api.MergeResult.MergeStatus.MERGED_NOT_COMMITTED -> Unit
-                org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING ->
-                    throw IOException("拉取后合并产生冲突，请先解决冲突；本次未执行提交")
-                else -> throw IOException("拉取后合并未成功（${mergeResult.mergeStatus}），已停止提交")
-            }
+            try {
+                git.fetch().setRemote(remote).setCredentialsProvider(auth()).call()
+                val remoteBranch = mergeBranch.removePrefix(Constants.R_HEADS)
+                val trackingRefName = "refs/remotes/$remote/$remoteBranch"
+                val trackingRef = repository.findRef(trackingRefName)
+                    ?: throw IOException("获取完成，但未找到上游分支 $remote/$remoteBranch")
+                val mergeResult = git.merge().include(trackingRef).call()
+                when (mergeResult.mergeStatus) {
+                    org.eclipse.jgit.api.MergeResult.MergeStatus.ALREADY_UP_TO_DATE,
+                    org.eclipse.jgit.api.MergeResult.MergeStatus.FAST_FORWARD,
+                    org.eclipse.jgit.api.MergeResult.MergeStatus.MERGED,
+                    org.eclipse.jgit.api.MergeResult.MergeStatus.MERGED_NOT_COMMITTED -> Unit
+                    org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING ->
+                        throw IOException("远端更新与当前分支存在内容冲突，请先解决冲突；本地修改已安全保存在 Stash：$stashId")
+                    else -> throw IOException("拉取后合并未成功（${mergeResult.mergeStatus}），本地修改已安全保存在 Stash：$stashId")
+                }
 
-            val statusAfter = git.status().call()
-            require(statusAfter.conflicting.isEmpty()) { "合并后仍存在冲突，请先解决冲突；本次未执行提交" }
-            require(statusAfter.added.isNotEmpty() || statusAfter.changed.isNotEmpty() ||
-                statusAfter.removed.isNotEmpty()) { "拉取合并完成，但没有已暂存的本地修改可提交" }
-            git.commit().setMessage(message.trim()).setAuthor(name.trim(), email.trim())
-                .setCommitter(name.trim(), email.trim()).call().name.take(10)
+                // 上游合并完成后再恢复本地修改，让 JGit 对相同文件执行真正的内容合并。
+                git.stashApply().setStashRef(stashId).call()
+                val afterApply = git.status().call()
+                if (afterApply.conflicting.isNotEmpty()) {
+                    throw IOException(
+                        "恢复本地修改时发生内容冲突：${afterApply.conflicting.sorted().joinToString("、")}；" +
+                            "请解决冲突后提交，本地备份仍保留在 Stash：$stashId"
+                    )
+                }
+
+                // 将恢复后的本地修改（包括新增、修改和删除）全部加入本次提交。
+                val changedAfter = (afterApply.added + afterApply.changed + afterApply.removed +
+                    afterApply.modified + afterApply.untracked + afterApply.missing)
+                    .filterNot { it == "dist" || it.startsWith("dist/") }.distinct()
+                val existingPaths = changedAfter.filter { File(dir, it).exists() }
+                val deletedPaths = changedAfter.filterNot { File(dir, it).exists() }
+                if (existingPaths.isNotEmpty()) {
+                    val add = git.add()
+                    existingPaths.forEach { add.addFilepattern(it) }
+                    add.call()
+                }
+                if (deletedPaths.isNotEmpty()) {
+                    val update = git.add().setUpdate(true)
+                    deletedPaths.forEach { update.addFilepattern(it) }
+                    update.call()
+                }
+
+                val staged = git.status().call()
+                require(staged.conflicting.isEmpty()) { "仍存在未解决的冲突；本地备份保留在 Stash：$stashId" }
+                require(staged.added.isNotEmpty() || staged.changed.isNotEmpty() ||
+                    staged.removed.isNotEmpty()) { "上游已更新，但恢复后没有可提交的本地修改；备份保留在 Stash：$stashId" }
+
+                val commitSha = git.commit().setMessage(message.trim()).setAuthor(name.trim(), email.trim())
+                    .setCommitter(name.trim(), email.trim()).call().name.take(10)
+
+                // 只有提交成功后才删除本次自动备份；失败时 Stash 保留，避免丢失用户修改。
+                val stashList = git.stashList().call()
+                val stashIndex = stashList.indexOfFirst { it.name == stashId }
+                if (stashIndex >= 0) git.stashDrop().setStashRef(stashIndex).call()
+                "拉取并合并成功，提交完成 $commitSha"
+            } catch (error: Exception) {
+                // 不自动清理 Stash。发生网络、合并或恢复错误时，本地修改仍可从这里找回。
+                throw IOException("${error.message ?: "拉取再提交失败"}；本地修改备份保留在 Stash：$stashId", error)
+            }
         }
-        return "拉取并合并成功，提交完成 $commitSha"
     }
 
     fun push(dir: File): String = openGit(dir).use { git ->
