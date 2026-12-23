@@ -126,11 +126,11 @@ class LocalGit(private val token: () -> String?) {
                 .setCredentialsProvider(auth())
                 .setCloneAllBranches(allBranches)
                 .setBranch(branch)
+                .setNoCheckout(true)
                 .setProgressMonitor(CloneProgressMonitor(onProgress))
                 // Clone initializes .git/config before invoking this callback.
-                // Update the file directly: opening and closing a second JGit Repository
-                // here can invalidate pack readers used by the active clone operation
-                // ("Inflater has been closed").
+                // Update the file directly; do not open a second repository while
+                // CloneCommand is still downloading and indexing the pack.
                 .setTransportConfigCallback {
                     File(temporary, ".git/config").appendText(
                         "\n[gc]\n\tauto = 0\n\tautoPackLimit = 0\n",
@@ -138,6 +138,14 @@ class LocalGit(private val token: () -> String?) {
                     )
                 }
                 .call().use { }
+
+            // Checkout in a fresh Git instance, after CloneCommand has completely
+            // finished. This isolates pack-object inflation from CloneCommand's
+            // internal checkout lifecycle on Android.
+            onProgress("正在检出文件", 0.97f)
+            openGit(temporary).use { git ->
+                git.checkout().setName(branch).call()
+            }
 
             // CloneCommand has already fetched the requested refs. Persist the
             // expected mapping without fetching the same pack a second time.
