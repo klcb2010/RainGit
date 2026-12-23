@@ -16,7 +16,7 @@ import java.util.zip.InflaterInputStream;
  * instances, so this stream closes only its input and leaves inflater release
  * to the JGit owner.
  */
-final class AndroidCompatibleInflaterInputStream extends InflaterInputStream {
+class AndroidCompatibleInflaterInputStream extends InflaterInputStream {
     private boolean streamClosed;
 
     AndroidCompatibleInflaterInputStream(InputStream in, Inflater inflater) {
