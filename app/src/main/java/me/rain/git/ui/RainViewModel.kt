@@ -2,6 +2,7 @@ package me.rain.git.ui
 
 import android.app.Application
 import android.net.Uri
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -23,6 +24,8 @@ import me.rain.git.github.*
 import me.rain.git.local.LocalGit
 import java.io.File
 import java.io.IOException
+
+private const val DEBUG_CLONE_LOG = false
 
 class RainViewModel(application: Application) : AndroidViewModel(application) {
     val store = SecureStore(application)
@@ -337,14 +340,25 @@ class RainViewModel(application: Application) : AndroidViewModel(application) {
         cloneInProgress = true
         cloneProgressLabel = "正在连接远端"
         cloneProgressValue = null
+        var cloneStage = "准备克隆"
         val dir = try {
             local {
                 git.clone(repo, store.root(), branch, allBranches = allBranches) { task, progress ->
+                    cloneStage = task
                     cloneProgressLabel = task
                     cloneProgressValue = progress
                 }
             }
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (DEBUG_CLONE_LOG) {
+                Log.e(
+                    "RainGit-Clone",
+                    "clone failed: repo=${repo.fullName}, branch=$branch, allBranches=$allBranches, stage=$cloneStage",
+                    e
+                )
+            }
             throw e
         } finally {
             cloneInProgress = false
