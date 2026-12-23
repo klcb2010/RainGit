@@ -4,6 +4,27 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// JGit owns and caches the Inflater used by WindowCursor. Android's
+// InflaterInputStream.close() ends externally supplied inflaters, unlike the
+// JDK behavior JGit expects. Replace only UnpackedObject with the patched
+// source while retaining JGit's normal transitive dependency graph.
+val jgitRuntimeClasspath by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+val androidCompatibleJgitJar by tasks.registering(Jar::class) {
+    archiveFileName.set("org.eclipse.jgit-6.10.1-android.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("patched-jgit"))
+    from({
+        zipTree(jgitRuntimeClasspath.files.single {
+            it.name == "org.eclipse.jgit-6.10.1.202505221210-r.jar"
+        })
+    }) {
+        exclude("org/eclipse/jgit/internal/storage/file/UnpackedObject*.class")
+    }
+}
+
 android {
     namespace = "me.rain.git"
     compileSdk = 35
@@ -12,8 +33,8 @@ android {
         applicationId = "me.rain.git"
         minSdk = 30
         targetSdk = 35
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 37
-        versionName = "1.3.1"
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 38
+        versionName = "1.3.2"
     }
 
     signingConfigs {
@@ -60,7 +81,11 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.eclipse.jgit:org.eclipse.jgit:6.10.1.202505221210-r")
+    jgitRuntimeClasspath("org.eclipse.jgit:org.eclipse.jgit:6.10.1.202505221210-r")
+    implementation(files(androidCompatibleJgitJar))
+    implementation(files(jgitRuntimeClasspath.filter {
+        it.name != "org.eclipse.jgit-6.10.1.202505221210-r.jar"
+    }))
     implementation("org.slf4j:slf4j-nop:2.0.16")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
