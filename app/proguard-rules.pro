@@ -8,7 +8,7 @@
 -keep class org.eclipse.jgit.transport.HttpAuthMethod$** { *; }
 -keep class org.eclipse.jgit.internal.JGitText { public <fields>; }
 -keep class * extends org.eclipse.jgit.nls.TranslationBundle { public <fields>; public <init>(); }
--keepattributes Signature,InnerClasses,EnclosingMethod
+-keepattributes Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable
 -dontwarn org.slf4j.impl.StaticLoggerBinder
 -dontwarn org.slf4j.impl.StaticMDCBinder
 -dontwarn org.slf4j.impl.StaticMarkerBinder
@@ -18,6 +18,11 @@
 -keep class org.eclipse.jgit.util.sha1.SHA1Java { *; }
 -keep class org.slf4j.nop.NOPServiceProvider { public <init>(); *; }
 -keep class * implements org.eclipse.jgit.transport.http.HttpConnectionFactory { public <init>(); }
+
+# Preserve readable frames for the Inflater close path under investigation.
+-keep class org.eclipse.jgit.internal.storage.file.UnpackedObject { *; }
+-keep class org.eclipse.jgit.lib.InflaterCache { *; }
+-keep class org.eclipse.jgit.lib.ObjectStream$Filter { *; }
 
 # Desktop JVM monitoring and Kerberos are optional JGit paths, unused by GitHub HTTPS/PAT.
 -dontwarn javax.management.**

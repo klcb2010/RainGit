@@ -76,6 +76,14 @@ jobs:
             exit 1
           fi
           echo "Release APK: $APK_BYTES bytes ($(du -h "$APK" | cut -f1))"
+      - name: Preserve R8 mapping for crash analysis
+        uses: actions/upload-artifact@v4
+        with:
+          name: RainGit-r8-mapping-build.${{ github.run_number }}
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 30
       - name: Prepare named Release APK
         id: release_meta
         shell: bash
