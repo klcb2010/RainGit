@@ -146,15 +146,17 @@ internal fun ChangesScreen(vm: RainViewModel) {
                 if (hasChanges || (!snap?.history.isNullOrEmpty() && pending != 0)) {
                     Button(onClick = {
                         keyboard?.hide()
-                        if (hasChanges) {
+                        if (conflicts.isNotEmpty()) {
+                            vm.gitOperation("pull-commit", commitText)
+                        } else if (hasChanges) {
                             val submitted = commitText
                             vm.publishChanges(submitted) { if (commitText == submitted) commitText = "" }
                         } else vm.pushExisting()
-                    }, enabled = writable && conflicts.isEmpty() && (!hasChanges || commitText.isNotBlank()),
+                    }, enabled = writable && (!hasChanges || commitText.isNotBlank()),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) {
                         Text(when {
                             vm.busy -> "处理中…"
-                            conflicts.isNotEmpty() -> "请先解决冲突"
+                            conflicts.isNotEmpty() -> "拉取再提交（本地优先）"
                             hasChanges -> "发布 ${changedFiles.size} 个文件"
                             pending != null && pending > 0 -> "推送 $pending 次提交"
                             else -> "推送已有提交"
