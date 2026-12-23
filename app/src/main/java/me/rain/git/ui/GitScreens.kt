@@ -63,27 +63,18 @@ internal fun ChangesScreen(vm: RainViewModel) {
                     else -> "${changedFiles.size} 个变更"
                 }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton(onClick = { vm.gitOperation("pull") }, enabled = writable) { Text("拉取") }
             IconButton(onClick = { keyboard?.hide(); showTools = true }, enabled = !vm.busy) {
                 Icon(Icons.Rounded.Tune, "Git 工具")
             }
             Box {
                 IconButton(onClick = { menu = true }, enabled = !vm.busy) { Icon(Icons.Rounded.MoreVert, "更多操作") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("获取远端状态") }, onClick = { menu = false; vm.gitOperation("fetch") }, enabled = writable)
-                    DropdownMenuItem(text = { Text("强制拉取远端（覆盖本地）") }, onClick = { menu = false; confirmForcePull = true }, enabled = writable)
-                    DropdownMenuItem(text = { Text("查看未暂存差异") }, onClick = { menu = false; vm.showDiff(false) }, enabled = unstaged.isNotEmpty())
-                    DropdownMenuItem(text = { Text("查看已暂存差异") }, onClick = { menu = false; vm.showDiff(true) }, enabled = staged.isNotEmpty())
-                    HorizontalDivider()
-                    DropdownMenuItem(text = { Text("全部暂存") }, onClick = { menu = false; vm.gitOperation("stage", ".") }, enabled = writable && unstaged.isNotEmpty())
-                    DropdownMenuItem(text = { Text("取消全部暂存") }, onClick = { menu = false; vm.gitOperation("unstage-all") }, enabled = writable && staged.isNotEmpty())
-                    DropdownMenuItem(text = { Text("仅提交已暂存") }, onClick = {
-                        menu = false; keyboard?.hide(); vm.gitOperation("commit", commitText)
-                    }, enabled = writable && staged.isNotEmpty() && commitText.isNotBlank() && conflicts.isEmpty())
+                    DropdownMenuItem(text = { Text("强制拉取远端（覆盖本地）") }, onClick = {
+                        menu = false; confirmForcePull = true
+                    }, enabled = writable)
                     DropdownMenuItem(text = { Text("拉取再提交") }, onClick = {
                         menu = false; keyboard?.hide(); vm.gitOperation("pull-commit", commitText)
-                    }, enabled = writable && staged.isNotEmpty() && commitText.isNotBlank() && conflicts.isEmpty())
-                    DropdownMenuItem(text = { Text("推送已有提交") }, onClick = { menu = false; vm.pushExisting() }, enabled = writable && !snap?.history.isNullOrEmpty())
+                    }, enabled = writable && hasChanges && commitText.isNotBlank() && conflicts.isEmpty())
                 }
             }
         }
