@@ -80,6 +80,9 @@ internal fun ChangesScreen(vm: RainViewModel) {
                     DropdownMenuItem(text = { Text("仅提交已暂存") }, onClick = {
                         menu = false; keyboard?.hide(); vm.gitOperation("commit", commitText)
                     }, enabled = writable && staged.isNotEmpty() && commitText.isNotBlank() && conflicts.isEmpty())
+                    DropdownMenuItem(text = { Text("拉取再提交") }, onClick = {
+                        menu = false; keyboard?.hide(); vm.gitOperation("pull-commit", commitText)
+                    }, enabled = writable && staged.isNotEmpty() && commitText.isNotBlank() && conflicts.isEmpty())
                     DropdownMenuItem(text = { Text("推送已有提交") }, onClick = { menu = false; vm.pushExisting() }, enabled = writable && !snap?.history.isNullOrEmpty())
                 }
             }

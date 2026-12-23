@@ -455,6 +455,7 @@ class RainViewModel(application: Application) : AndroidViewModel(application) {
             when (name) {
                 "fetch" -> git.fetch(dir)
                 "pull" -> git.pull(dir)
+                "pull-commit" -> git.pullThenCommit(dir, value, store.author, store.email)
                 "force-pull" -> git.forcePull(dir)
                 "push" -> git.push(dir)
                 "stage" -> { git.stage(dir, value); "已暂存" }

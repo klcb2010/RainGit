@@ -256,6 +256,53 @@ class LocalGit(private val token: () -> String?) {
         "Pull 成功"
     }
 
+    fun pullThenCommit(dir: File, message: String, name: String, email: String): String {
+        require(message.isNotBlank()) { "提交说明不能为空" }
+        require(name.isNotBlank() && email.contains('@')) { "请在设置中填写 Git 作者和邮箱" }
+        val commitSha = openGit(dir).use { git ->
+            val repository = git.repository
+            val fullBranch = repository.fullBranch
+            require(fullBranch != null && fullBranch.startsWith(Constants.R_HEADS)) {
+                "当前处于游离 HEAD 状态，请先切换到本地分支"
+            }
+            val branch = fullBranch.removePrefix(Constants.R_HEADS)
+            val remote = repository.config.getString("branch", branch, "remote")
+                ?.takeIf { it.isNotBlank() && it != "." }
+                ?: throw IOException("当前分支未配置远端跟踪关系，请先设置上游分支")
+            val mergeBranch = repository.config.getString("branch", branch, "merge")
+                ?.takeIf { it.startsWith(Constants.R_HEADS) }
+                ?: throw IOException("当前分支未配置有效的上游分支，请先设置上游分支")
+            val statusBefore = git.status().call()
+            require(statusBefore.conflicting.isEmpty()) { "工作区已有冲突，请先解决冲突" }
+            require(statusBefore.added.isNotEmpty() || statusBefore.changed.isNotEmpty() ||
+                statusBefore.removed.isNotEmpty()) { "没有已暂存的文件，请先暂存要提交的修改" }
+
+            git.fetch().setRemote(remote).setCredentialsProvider(auth()).call()
+            val remoteBranch = mergeBranch.removePrefix(Constants.R_HEADS)
+            val trackingRefName = "refs/remotes/$remote/$remoteBranch"
+            val trackingRef = repository.findRef(trackingRefName)
+                ?: throw IOException("获取完成，但未找到上游分支 $remote/$remoteBranch")
+            val mergeResult = git.merge().include(trackingRef).call()
+            when (mergeResult.mergeStatus) {
+                org.eclipse.jgit.api.MergeResult.MergeStatus.ALREADY_UP_TO_DATE,
+                org.eclipse.jgit.api.MergeResult.MergeStatus.FAST_FORWARD,
+                org.eclipse.jgit.api.MergeResult.MergeStatus.MERGED,
+                org.eclipse.jgit.api.MergeResult.MergeStatus.MERGED_NOT_COMMITTED -> Unit
+                org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING ->
+                    throw IOException("拉取后合并产生冲突，请先解决冲突；本次未执行提交")
+                else -> throw IOException("拉取后合并未成功（${mergeResult.mergeStatus}），已停止提交")
+            }
+
+            val statusAfter = git.status().call()
+            require(statusAfter.conflicting.isEmpty()) { "合并后仍存在冲突，请先解决冲突；本次未执行提交" }
+            require(statusAfter.added.isNotEmpty() || statusAfter.changed.isNotEmpty() ||
+                statusAfter.removed.isNotEmpty()) { "拉取合并完成，但没有已暂存的本地修改可提交" }
+            git.commit().setMessage(message.trim()).setAuthor(name.trim(), email.trim())
+                .setCommitter(name.trim(), email.trim()).call().name.take(10)
+        }
+        return "拉取并合并成功，提交完成 $commitSha"
+    }
+
     fun push(dir: File): String = openGit(dir).use { git ->
         val branch = git.repository.fullBranch
         require(branch != null && branch.startsWith(Constants.R_HEADS)) { "请先切换到本地分支" }
