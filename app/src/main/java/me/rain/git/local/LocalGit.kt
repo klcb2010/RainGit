@@ -308,7 +308,23 @@ class LocalGit(private val token: () -> String?) {
                 }
 
                 // 上游合并完成后再恢复本地修改，让 JGit 对相同文件执行真正的内容合并。
-                git.stashApply().setStashRef(stashId).call()
+                try {
+                    git.stashApply().setStashRef(stashId).call()
+                } catch (applyError: Exception) {
+                    // Stash 的未跟踪文件与远端刚新增的同名文件无法由 JGit 自动检出。
+                    // 将 Stash 中的本地版本另存为 *.local-conflict，原路径保留远端版本，
+                    // 两份内容都保留，避免 Checkout conflict 导致用户无法取回本地文件。
+                    val savedCopies = preserveUntrackedStashCollisions(dir, repository, stashId)
+                    if (savedCopies.isNotEmpty()) {
+                        throw IOException(
+                            "检测到本地未跟踪文件与远端新增文件同名：${savedCopies.joinToString("、")}。" +
+                                "远端版本保留在原路径，本地版本已另存为对应的 .local-conflict 文件；" +
+                                "请合并内容并删除冲突副本后，再执行拉取再提交。",
+                            applyError
+                        )
+                    }
+                    throw applyError
+                }
                 val afterApply = git.status().call()
                 if (afterApply.conflicting.isNotEmpty()) {
                     throw IOException(
@@ -352,6 +368,46 @@ class LocalGit(private val token: () -> String?) {
                 throw IOException("${error.message ?: "拉取再提交失败"}；本地修改备份保留在 Stash：$stashId", error)
             }
         }
+    }
+
+    private fun preserveUntrackedStashCollisions(
+        dir: File,
+        repository: org.eclipse.jgit.lib.Repository,
+        stashId: String
+    ): List<String> {
+        val saved = mutableListOf<String>()
+        org.eclipse.jgit.revwalk.RevWalk(repository).use { walk ->
+            val stashObject = repository.resolve(stashId) ?: return emptyList()
+            val stashCommit = walk.parseCommit(stashObject)
+            if (stashCommit.parentCount < 3) return emptyList()
+            val untrackedCommit = walk.parseCommit(stashCommit.getParent(2))
+            org.eclipse.jgit.treewalk.TreeWalk(repository).use { tree ->
+                tree.addTree(untrackedCommit.tree)
+                tree.isRecursive = true
+                while (tree.next()) {
+                    val path = tree.pathString
+                    if (path == "dist" || path.startsWith("dist/")) continue
+                    val remoteFile = File(dir, path)
+                    if (!remoteFile.isFile || !remoteFile.exists()) continue
+                    if (repository.readDirCache().getEntry(path) == null) continue
+
+                    val base = File(dir, "$path.local-conflict")
+                    var backup = base
+                    var suffix = 2
+                    while (backup.exists()) {
+                        backup = File(dir, "$path.local-conflict.$suffix")
+                        suffix++
+                    }
+                    val parent = requireNotNull(backup.parentFile)
+                    require(parent.isDirectory || parent.mkdirs()) { "无法创建冲突备份目录：$path" }
+                    repository.open(tree.getObjectId(0)).openStream().use { input ->
+                        java.io.FileOutputStream(backup).use { output -> input.copyTo(output) }
+                    }
+                    saved += backup.relativeTo(dir).invariantSeparatorsPath
+                }
+            }
+        }
+        return saved
     }
 
     fun push(dir: File): String = openGit(dir).use { git ->
