@@ -371,6 +371,33 @@ internal fun RepositoryScreen(
         )
     }
 
+    if (vm.cloneInProgress) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("正在克隆仓库") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        vm.cloneProgressLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    LinearProgressIndicator(
+                        progress = vm.cloneProgressValue ?: 0f,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        vm.cloneProgressValue?.let { "${(it * 100).toInt().coerceIn(0, 100)}%" }
+                            ?: "正在准备…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
     if (vm.showCloneDialog) {
         var selectedBranch by remember(vm.selectedRepo?.fullName, vm.cloneBranches) {
             mutableStateOf(vm.selectedRepo?.defaultBranch?.takeIf { it in vm.cloneBranches } ?: vm.cloneBranches.firstOrNull().orEmpty())
