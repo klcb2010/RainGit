@@ -79,10 +79,16 @@ class LocalGit(private val token: () -> String?) {
                 .setCredentialsProvider(auth())
                 .setCloneAllBranches(allBranches)
                 .setBranch(branch)
-                // Clone initializes its repository before invoking this callback.
-                // Persist the limits before its first fetch can trigger autoGC;
-                // FileRepository.getConfig() reloads the changed config from disk.
-                .setTransportConfigCallback { openGit(temporary).close() }
+                // Clone initializes .git/config before invoking this callback.
+                // Update the file directly: opening and closing a second JGit Repository
+                // here can invalidate pack readers used by the active clone operation
+                // ("Inflater has been closed").
+                .setTransportConfigCallback {
+                    File(temporary, ".git/config").appendText(
+                        "\n[gc]\n\tauto = 0\n\tautoPackLimit = 0\n",
+                        Charsets.UTF_8
+                    )
+                }
                 .call().use { }
 
             // Do not rely on CloneCommand's implicit refspec: some clone paths leave
